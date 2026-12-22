@@ -1,29 +1,52 @@
-from openai import OpenAI
+import os
 import streamlit as st
+from google import genai
+from google.genai import types
 
-with st.sidebar:
-    openai_api_key = st.text_input("OpenAI API Key", key="chatbot_api_key", type="password")
-    "[Get an OpenAI API key](https://platform.openai.com/account/api-keys)"
-    "[View the source code](https://github.com/streamlit/llm-examples/blob/main/Chatbot.py)"
-    "[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/streamlit/llm-examples?quickstart=1)"
+st.title("💬 My AI Chatbot")
 
-st.title("💬 Chatbot")
-st.caption("🚀 A Streamlit chatbot powered by OpenAI")
+api_key = os.environ.get("GEMINI_API_KEY")
+
+if not api_key:
+    with st.sidebar:
+        api_key = st.text_input("Gemini API Key", type="password")
+
 if "messages" not in st.session_state:
-    st.session_state["messages"] = [{"role": "assistant", "content": "How can I help you?"}]
+    st.session_state["messages"] = [
+        {"role": "assistant", "content": "How can I help you today?"}
+    ]
 
 for msg in st.session_state.messages:
     st.chat_message(msg["role"]).write(msg["content"])
 
-if prompt := st.chat_input():
-    if not openai_api_key:
-        st.info("Please add your OpenAI API key to continue.")
+if prompt := st.chat_input("Type your message..."):
+    if not api_key:
+        st.info("Please add your Gemini API key to continue.")
         st.stop()
 
-    client = OpenAI(api_key=openai_api_key)
     st.session_state.messages.append({"role": "user", "content": prompt})
     st.chat_message("user").write(prompt)
-    response = client.chat.completions.create(model="gpt-3.5-turbo", messages=st.session_state.messages)
-    msg = response.choices[0].message.content
-    st.session_state.messages.append({"role": "assistant", "content": msg})
-    st.chat_message("assistant").write(msg)
+
+    history = [
+        types.Content(
+            role="model" if m["role"] == "assistant" else "user",
+            parts=[types.Part.from_text(text=m["content"])]
+        )
+        for m in st.session_state.messages
+    ]
+
+    def stream_reply():
+        client = genai.Client(api_key=api_key)
+        for chunk in client.models.generate_content_stream(
+            model="gemini-3.5-flash-lite",
+            contents=history,
+            config=types.GenerateContentConfig(
+                system_instruction="You are a helpful, concise AI assistant."
+            ),
+        ):
+            if chunk.text:
+                yield chunk.text
+
+    with st.chat_message("assistant"):
+        reply = st.write_stream(stream_reply)
+    st.session_state.messages.append({"role": "assistant", "content": reply})
