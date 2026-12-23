@@ -1,6 +1,7 @@
 import io
 import os
 import re
+from datetime import datetime
 import streamlit as st
 from pypdf import PdfReader
 from docx import Document
@@ -26,7 +27,6 @@ def extract_text_from_file(uploaded_file) -> str:
 def get_relevant_context(full_text: str, query: str, max_chars: int = 18000) -> str:
     if len(full_text) <= max_chars:
         return full_text
-    # Split document into ~1,500-character chunks
     chunks = [full_text[i:i+1500] for i in range(0, len(full_text), 1300)]
     query_words = set(re.findall(r"\w{3,}", query.lower()))
     scored_chunks = []
@@ -34,10 +34,23 @@ def get_relevant_context(full_text: str, query: str, max_chars: int = 18000) -> 
         chunk_lower = chunk.lower()
         score = sum(chunk_lower.count(w) for w in query_words)
         scored_chunks.append((score, idx, chunk))
-    # Pick top matching chunks and keep them in original document order
     top_chunks = sorted(scored_chunks, key=lambda x: x[0], reverse=True)[:12]
     top_chunks.sort(key=lambda x: x[1])
     return "\n...\n".join(c[2] for c in top_chunks)
+
+def format_chat_transcript(messages: list) -> str:
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    lines = [f"# Chat Transcript ({timestamp})\n"]
+    for m in messages:
+        speaker = "User" if m["role"] == "user" else "Assistant"
+        lines.append(f"### {speaker}\n{m['content']}\n")
+    return "\n".join(lines)
+
+# --- INITIALIZE SESSION STATE ---
+if "messages" not in st.session_state:
+    st.session_state["messages"] = [
+        {"role": "assistant", "content": "Upload a PDF, Word, CSV, or text file in the sidebar—or ask me anything!"}
+    ]
 
 # --- SIDEBAR: Persona, Document Upload & Controls ---
 with st.sidebar:
@@ -85,18 +98,23 @@ with st.sidebar:
         height=140
     )
 
-    if st.button("🗑️ Clear Conversation"):
-        st.session_state["messages"] = [
-            {"role": "assistant", "content": "Chat cleared! Upload a document or ask a question."}
-        ]
-        st.rerun()
+    col1, col2 = st.columns(2)
+    with col1:
+        st.download_button(
+            label="📥 Download",
+            data=format_chat_transcript(st.session_state["messages"]),
+            file_name=f"chat_{datetime.now().strftime('%Y%m%d_%H%M')}.md",
+            mime="text/markdown",
+            use_container_width=True
+        )
+    with col2:
+        if st.button("🗑️ Clear", use_container_width=True):
+            st.session_state["messages"] = [
+                {"role": "assistant", "content": "Chat cleared! Upload a document or ask a question."}
+            ]
+            st.rerun()
 
 # --- MAIN CHAT INTERFACE ---
-if "messages" not in st.session_state:
-    st.session_state["messages"] = [
-        {"role": "assistant", "content": "Upload a PDF, Word, CSV, or text file in the sidebar—or ask me anything!"}
-    ]
-
 for msg in st.session_state.messages:
     st.chat_message(msg["role"]).write(msg["content"])
 
@@ -113,7 +131,6 @@ if prompt := st.chat_input("Ask a question about your documents..."):
         relevant_excerpts = get_relevant_context(doc_context, prompt)
         full_instructions += f"\n\nRELEVANT DOCUMENT EXCERPTS:\n{relevant_excerpts}"
 
-    # Keep only the last 8 messages to prevent conversation history bloat
     recent_messages = st.session_state.messages[-8:]
     history = [
         types.Content(
